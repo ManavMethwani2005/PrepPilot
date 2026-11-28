@@ -5,6 +5,9 @@
       <p>Structure your syllabus, set topic difficulty and confidence to power PrepPilot's deterministic AI scheduler.</p>
     </div>
     <div class="header-actions">
+      <button class="btn-outline-syllabus" (click)="openPdfCreateModal()" title="Upload syllabus PDF to create a new subject">
+        📄 Import Syllabus PDF
+      </button>
       <button class="btn-secondary" (click)="showSubjectModal = true">+ Add Subject</button>
       <button
         class="btn-primary"
@@ -67,26 +70,45 @@
     <div class="card empty-state">
       <div class="empty-icon">📚</div>
       <h3>No subjects added yet</h3>
-      <p>Start by adding the subjects you are studying along with their upcoming exam dates.</p>
-      <button class="btn-primary" (click)="showSubjectModal = true">+ Add Your First Subject</button>
+      <p>Start by adding the subjects you are studying along with their upcoming exam dates or general study goals.</p>
+      <div class="empty-actions">
+        <button class="btn-primary" (click)="showSubjectModal = true">+ Add Your First Subject</button>
+        <button class="btn-secondary" (click)="openPdfCreateModal()">📄 Import Syllabus PDF</button>
+      </div>
     </div>
   } @else if (subjects.length > 0) {
     <div class="subjects-grid">
       @for (subject of subjects; track subject._id) {
         <div class="card subject-card" [style.border-top]="'4px solid ' + subject.color">
           <div class="subject-header">
-            <div>
-              <h3 class="subject-title">{{ subject.name }}</h3>
+            <div class="subject-title-area">
+              <div class="subject-name-row">
+                <h3 class="subject-title">{{ subject.name }}</h3>
+                @if (isExamGoal(subject)) {
+                  <span class="goal-badge goal-exam">🎯 Exam Prep</span>
+                } @else {
+                  <span class="goal-badge goal-general">📖 General Study</span>
+                }
+              </div>
               <div class="exam-info">
-                📅 Exam: {{ subject.examDate | date: 'mediumDate' }}
-                <span class="days-badge" [class.urgent]="getDaysUntil(subject.examDate) <= 7">
-                  {{ getDaysUntil(subject.examDate) }} days left
-                </span>
+                @if (isExamGoal(subject)) {
+                  <span>📅 Exam: {{ subject.examDate | date: 'mediumDate' }}</span>
+                  @if (isPastExam(subject)) {
+                    <span class="days-badge past-badge">✓ Exam completed</span>
+                  } @else {
+                    <span class="days-badge" [class.urgent]="getDaysUntil(subject.examDate) <= 7">
+                      {{ getExamStatusText(subject) }}
+                    </span>
+                  }
+                } @else {
+                  <span class="general-study-label">📖 General study • No exam date</span>
+                }
               </div>
             </div>
             <div class="subject-top-actions">
               <span class="priority-tag">Priority {{ subject.priorityWeight }}/5</span>
-              <button class="btn-icon-delete" (click)="deleteSubject(subject._id)" title="Delete subject">✕</button>
+              <button class="btn-icon-action btn-edit-subj" (click)="openEditSubjectModal(subject)" title="Edit subject">✎</button>
+              <button class="btn-icon-action btn-icon-delete" (click)="deleteSubject(subject._id)" title="Delete subject">✕</button>
             </div>
           </div>
 
@@ -158,9 +180,37 @@
           </div>
 
           <div class="form-group">
-            <label>Exam Date (must be in the future)</label>
-            <input type="date" [(ngModel)]="newSubject.examDate" [min]="minExamDate" name="examDate" required />
+            <label>Study Goal</label>
+            <div class="goal-toggle-group">
+              <button
+                type="button"
+                class="btn-goal-toggle"
+                [class.active]="newSubject.studyGoal === 'exam'"
+                (click)="newSubject.studyGoal = 'exam'"
+              >
+                🎯 Exam Preparation
+              </button>
+              <button
+                type="button"
+                class="btn-goal-toggle"
+                [class.active]="newSubject.studyGoal === 'general'"
+                (click)="newSubject.studyGoal = 'general'; newSubject.examDate = ''"
+              >
+                📖 General Study
+              </button>
+            </div>
           </div>
+
+          @if (newSubject.studyGoal === 'exam') {
+            <div class="form-group">
+              <label>Exam Date (must be today or in the future)</label>
+              <input type="date" [(ngModel)]="newSubject.examDate" [min]="minExamDate" name="examDate" required />
+            </div>
+          } @else {
+            <div class="general-study-note">
+              <span>💡 <strong>General Study:</strong> Learn at your own pace without an exam deadline. Topics are scheduled based on difficulty and confidence gap.</span>
+            </div>
+          }
 
           <div class="form-group">
             <label>Accent Color</label>
@@ -184,7 +234,85 @@
 
           <div class="modal-actions">
             <button type="button" class="btn-secondary" (click)="showSubjectModal = false">Cancel</button>
-            <button type="submit" class="btn-primary" [disabled]="!newSubject.name || !newSubject.examDate">Save Subject</button>
+            <button type="submit" class="btn-primary" [disabled]="!newSubject.name || (newSubject.studyGoal === 'exam' && !newSubject.examDate)">Save Subject</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  }
+
+  <!-- Edit Subject Modal -->
+  @if (showEditModal && editingSubject) {
+    <div class="modal-backdrop" (click)="showEditModal = false">
+      <div class="modal-card" (click)="$event.stopPropagation()">
+        <h3>Edit Subject</h3>
+        <form (ngSubmit)="saveEditSubject()">
+          @if (editModalError) {
+            <div class="alert alert-danger">{{ editModalError }}</div>
+          }
+
+          <div class="form-group">
+            <label>Subject Name</label>
+            <input type="text" [(ngModel)]="editingSubject.name" name="editName" required maxlength="80" />
+          </div>
+
+          <div class="form-group">
+            <label>Study Goal</label>
+            <div class="goal-toggle-group">
+              <button
+                type="button"
+                class="btn-goal-toggle"
+                [class.active]="editingSubject.studyGoal === 'exam'"
+                (click)="editingSubject.studyGoal = 'exam'"
+              >
+                🎯 Exam Preparation
+              </button>
+              <button
+                type="button"
+                class="btn-goal-toggle"
+                [class.active]="editingSubject.studyGoal === 'general'"
+                (click)="editingSubject.studyGoal = 'general'; editingSubject.examDate = ''"
+              >
+                📖 General Study
+              </button>
+            </div>
+          </div>
+
+          @if (editingSubject.studyGoal === 'exam') {
+            <div class="form-group">
+              <label>Exam Date</label>
+              <input type="date" [(ngModel)]="editingSubject.examDate" name="editExamDate" required />
+              <small class="field-hint">Setting a past date marks the exam as completed without deleting topics.</small>
+            </div>
+          } @else {
+            <div class="general-study-note">
+              <span>💡 <strong>General Study:</strong> No exam deadline. Your topics and progress are preserved.</span>
+            </div>
+          }
+
+          <div class="form-group">
+            <label>Accent Color</label>
+            <div class="color-palette">
+              @for (c of colorOptions; track c) {
+                <div
+                  class="color-circle"
+                  [style.background]="c"
+                  [class.active]="editingSubject.color === c"
+                  (click)="editingSubject.color = c"
+                ></div>
+              }
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Importance / Priority Weight (1 = Normal, 5 = Crucial)</label>
+            <input type="range" min="1" max="5" [(ngModel)]="editingSubject.priorityWeight" name="editPriorityWeight" />
+            <div class="slider-ticks"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" (click)="showEditModal = false">Cancel</button>
+            <button type="submit" class="btn-primary" [disabled]="!editingSubject.name || (editingSubject.studyGoal === 'exam' && !editingSubject.examDate)">Save Changes</button>
           </div>
         </form>
       </div>
@@ -233,13 +361,17 @@
   }
 
   <!-- Syllabus PDF Import Modal -->
-  @if (showPdfModal && activeSubjectForPdf) {
+  @if (showPdfModal && (activeSubjectForPdf || isCreatingSubjectFromPdf)) {
     <div class="modal-backdrop" (click)="closePdfModal()">
       <div class="modal-card modal-card-lg" (click)="$event.stopPropagation()">
         <div class="modal-header-row">
           <div>
-            <h3>Import Syllabus PDF</h3>
-            <p class="modal-subtitle">Subject: <strong>{{ activeSubjectForPdf.name }}</strong></p>
+            <h3>{{ isCreatingSubjectFromPdf ? 'Create Subject from Syllabus PDF' : 'Import Syllabus PDF' }}</h3>
+            @if (activeSubjectForPdf) {
+              <p class="modal-subtitle">Subject: <strong>{{ activeSubjectForPdf.name }}</strong></p>
+            } @else {
+              <p class="modal-subtitle">Upload a syllabus PDF to automatically extract units and topics into a new subject.</p>
+            }
           </div>
           <button type="button" class="btn-close-modal" (click)="closePdfModal()" title="Close">✕</button>
         </div>
@@ -308,6 +440,80 @@
         <!-- Step 2: Review Extracted Topics -->
         @if (pdfModalStep === 'review') {
           <div class="pdf-review-container">
+            <!-- If creating a new subject from PDF, configure subject properties -->
+            @if (isCreatingSubjectFromPdf) {
+              <div class="pdf-new-subject-form">
+                <div class="form-row">
+                  <div class="form-group flex-2">
+                    <label>Subject Name</label>
+                    <input type="text" [(ngModel)]="pdfNewSubject.name" placeholder="Subject Name" required maxlength="80" />
+                  </div>
+                  <div class="form-group flex-1">
+                    <label>Study Goal</label>
+                    <div class="goal-toggle-group-sm">
+                      <button
+                        type="button"
+                        class="btn-goal-sm"
+                        [class.active]="pdfNewSubject.studyGoal === 'exam'"
+                        (click)="pdfNewSubject.studyGoal = 'exam'"
+                      >
+                        🎯 Exam Prep
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-goal-sm"
+                        [class.active]="pdfNewSubject.studyGoal === 'general'"
+                        (click)="pdfNewSubject.studyGoal = 'general'; pdfNewSubject.examDate = ''"
+                      >
+                        📖 General Study
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                @if (pdfNewSubject.studyGoal === 'exam') {
+                  <div class="form-group">
+                    <label>Exam Date (must be today or in the future)</label>
+                    <input type="date" [(ngModel)]="pdfNewSubject.examDate" [min]="minExamDate" required />
+                  </div>
+                } @else {
+                  <p class="general-study-note-sm">📖 General study: No exam deadline required. Continuous learning.</p>
+                }
+              </div>
+            } @else {
+              <!-- For existing subject: allow reviewing/updating goal and exam date -->
+              <div class="pdf-existing-subject-goal-bar">
+                <span class="goal-bar-title">Subject Study Goal:</span>
+                <div class="goal-toggle-group-sm">
+                  <button
+                    type="button"
+                    class="btn-goal-sm"
+                    [class.active]="pdfSubjectGoal === 'exam'"
+                    (click)="pdfSubjectGoal = 'exam'"
+                  >
+                    🎯 Exam Prep
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-goal-sm"
+                    [class.active]="pdfSubjectGoal === 'general'"
+                    (click)="pdfSubjectGoal = 'general'; pdfSubjectExamDate = ''"
+                  >
+                    📖 General Study
+                  </button>
+                </div>
+                @if (pdfSubjectGoal === 'exam') {
+                  <input
+                    type="date"
+                    class="input-exam-date-sm"
+                    [(ngModel)]="pdfSubjectExamDate"
+                    [min]="minExamDate"
+                    title="Target Exam Date"
+                  />
+                }
+              </div>
+            }
+
             <div class="review-toolbar">
               <div class="toolbar-stats">
                 <span class="badge-source" [class.ai]="pdfSource === 'ai'">
@@ -414,13 +620,13 @@
                 <button
                   type="button"
                   class="btn-primary"
-                  [disabled]="getSelectedTopicsCount() === 0 || pdfImporting"
+                  [disabled]="getSelectedTopicsCount() === 0 || pdfImporting || (isCreatingSubjectFromPdf && (!pdfNewSubject.name || (pdfNewSubject.studyGoal === 'exam' && !pdfNewSubject.examDate)))"
                   (click)="confirmImportTopics()"
                 >
                   @if (pdfImporting) {
-                    <span>Importing Topics...</span>
+                    <span>{{ isCreatingSubjectFromPdf ? 'Creating Subject & Topics...' : 'Importing Topics...' }}</span>
                   } @else {
-                    <span>Import {{ getSelectedTopicsCount() }} Topics</span>
+                    <span>{{ isCreatingSubjectFromPdf ? 'Create Subject & Import (' + getSelectedTopicsCount() + ' Topics)' : 'Import ' + getSelectedTopicsCount() + ' Topics' }}</span>
                   }
                 </button>
               </div>

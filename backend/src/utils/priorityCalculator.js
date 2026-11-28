@@ -6,18 +6,26 @@
  * - Subject priority weight (1 to 5)
  */
 const calculateTopicPriority = (topic, subject, targetDate = new Date()) => {
-  const examDate = new Date(subject.examDate);
-  const now = new Date(targetDate);
-  
-  // Calculate days remaining until exam
-  const diffTime = examDate.getTime() - now.getTime();
-  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-  
-  // Urgency: higher when fewer days remain. Clamped to at least 1 day to prevent division by zero
-  const daysUntilExam = Math.max(1, diffDays);
-  // Normalize urgency: 1 / daysUntilExam. For scale, multiply by 10 or normalize across 0-5
-  // If exam is tomorrow, 1/1 * 10 = 10. If exam is in 10 days, 1/10 * 10 = 1.
-  const urgencyScore = Math.min(10, (10 / daysUntilExam));
+  const isGeneral = subject.studyGoal === 'general' || !subject.examDate;
+
+  let daysUntilExam = null;
+  let urgencyScore = 2.0; // Neutral urgency baseline for General Study
+
+  if (!isGeneral) {
+    const examDate = new Date(subject.examDate);
+    const now = new Date(targetDate);
+
+    // Calculate days remaining until exam
+    const diffTime = examDate.getTime() - now.getTime();
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+    daysUntilExam = diffDays;
+    if (diffDays <= 0) {
+      urgencyScore = 0.5; // Past exam date: lowest urgency without crashing or negative division
+    } else {
+      urgencyScore = Math.min(10, 10 / diffDays);
+    }
+  }
 
   const difficultyScore = Number(topic.difficulty) || 3; // 1 to 5
   const confidenceGapScore = 6 - (Number(topic.confidenceLevel) || 3); // 1 to 5 (Mastered=1, Low=5)

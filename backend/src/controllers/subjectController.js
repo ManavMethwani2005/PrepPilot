@@ -10,7 +10,30 @@ const { extractSyllabusTopics } = require('../services/geminiService');
 // @route   GET /api/subjects
 const getSubjects = async (req, res, next) => {
   try {
-    const subjects = await Subject.find({ userId: req.user.userId }).sort({ examDate: 1 }).lean();
+    const subjects = await Subject.find({ userId: req.user.userId }).lean();
+
+    const now = Date.now();
+    subjects.sort((a, b) => {
+      const goalA = a.studyGoal || (a.examDate ? 'exam' : 'general');
+      const goalB = b.studyGoal || (b.examDate ? 'exam' : 'general');
+      const aExam = a.examDate ? new Date(a.examDate).getTime() : null;
+      const bExam = b.examDate ? new Date(b.examDate).getTime() : null;
+
+      const aIsUpcoming = goalA === 'exam' && aExam && aExam >= now;
+      const bIsUpcoming = goalB === 'exam' && bExam && bExam >= now;
+
+      if (aIsUpcoming && !bIsUpcoming) return -1;
+      if (!aIsUpcoming && bIsUpcoming) return 1;
+      if (aIsUpcoming && bIsUpcoming) return aExam - bExam;
+
+      const aIsGeneral = goalA === 'general';
+      const bIsGeneral = goalB === 'general';
+      if (aIsGeneral && !bIsGeneral) return -1;
+      if (!aIsGeneral && bIsGeneral) return 1;
+
+      if (aExam && bExam) return bExam - aExam;
+      return a.name.localeCompare(b.name);
+    });
 
     // Attach topics to each subject
     const subjectIds = subjects.map((s) => s._id);
@@ -26,6 +49,7 @@ const getSubjects = async (req, res, next) => {
 
       return {
         ...subject,
+        studyGoal: subject.studyGoal || (subject.examDate ? 'exam' : 'general'),
         topics: subjectTopics,
         totalTopics: subjectTopics.length,
         totalHours: parseFloat(totalHours.toFixed(1)),
@@ -44,7 +68,7 @@ const getSubjects = async (req, res, next) => {
 // @route   POST /api/subjects
 const createSubject = async (req, res, next) => {
   try {
-    let { name, color, examDate, priorityWeight } = req.body;
+    let { name, color, examDate, priorityWeight, studyGoal } = req.body;
 
     if (!name || !name.trim()) {
       return res.status(400).json({ success: false, message: 'Please enter a subject name.' });
@@ -55,19 +79,25 @@ const createSubject = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Subject name cannot exceed 80 characters.' });
     }
 
-    if (!examDate) {
-      return res.status(400).json({ success: false, message: 'Please provide an exam date.' });
-    }
+    // Determine study goal: default to 'exam' if omitted or if examDate is provided
+    const resolvedGoal = studyGoal === 'general' ? 'general' : 'exam';
 
-    const exam = new Date(examDate);
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    let exam = null;
+    if (resolvedGoal === 'exam') {
+      if (!examDate) {
+        return res.status(400).json({ success: false, message: 'Please provide an exam date for Exam Preparation.' });
+      }
 
-    if (isNaN(exam.getTime()) || exam <= todayStart) {
-      return res.status(400).json({
-        success: false,
-        message: 'Exam date must be in the future (at least tomorrow).',
-      });
+      exam = new Date(examDate);
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+
+      if (isNaN(exam.getTime()) || exam < todayStart) {
+        return res.status(400).json({
+          success: false,
+          message: 'Exam date must be today or in the future.',
+        });
+      }
     }
 
     // Check duplicate subject name for this user (case-insensitive)
@@ -89,6 +119,7 @@ const createSubject = async (req, res, next) => {
       userId: req.user.userId,
       name,
       color: color || '#4f46e5',
+      studyGoal: resolvedGoal,
       examDate: exam,
       priorityWeight: priority,
     });
@@ -108,7 +139,7 @@ const updateSubject = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Subject not found.' });
     }
 
-    let { name, color, examDate, priorityWeight } = req.body;
+    let { name, color, examDate, priorityWeight, studyGoal } = req.body;
 
     if (name !== undefined) {
       name = name.trim();
@@ -133,15 +164,35 @@ const updateSubject = async (req, res, next) => {
 
     if (color) subject.color = color;
 
-    if (examDate) {
-      const exam = new Date(examDate);
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
-
-      if (isNaN(exam.getTime()) || exam <= todayStart) {
-        return res.status(400).json({ success: false, message: 'Exam date must be in the future (at least tomorrow).' });
+    // Handle studyGoal update
+    if (studyGoal !== undefined) {
+      const resolvedGoal = studyGoal === 'general' ? 'general' : 'exam';
+      subject.studyGoal = resolvedGoal;
+      if (resolvedGoal === 'general') {
+        subject.examDate = null;
       }
-      subject.examDate = exam;
+    }
+
+    // Handle examDate update
+    if (examDate !== undefined) {
+      if (examDate === null || examDate === '') {
+        if (subject.studyGoal === 'exam') {
+          return res.status(400).json({ success: false, message: 'Exam date is required for Exam Preparation.' });
+        }
+        subject.examDate = null;
+      } else {
+        const exam = new Date(examDate);
+        if (isNaN(exam.getTime())) {
+          return res.status(400).json({ success: false, message: 'Invalid exam date provided.' });
+        }
+        subject.examDate = exam;
+        subject.studyGoal = 'exam'; // Setting an exam date automatically switches/ensures goal is exam
+      }
+    } else if (subject.studyGoal === 'exam' && !subject.examDate) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide an exam date when switching to Exam Preparation.',
+      });
     }
 
     if (priorityWeight !== undefined) {
@@ -360,12 +411,27 @@ const extractSyllabus = async (req, res, next) => {
 const importSyllabusTopics = async (req, res, next) => {
   try {
     const { subjectId } = req.params;
-    const { topics } = req.body;
+    const { topics, studyGoal, examDate } = req.body;
 
     const subject = await Subject.findOne({ _id: subjectId, userId: req.user.userId });
     if (!subject) {
       return res.status(404).json({ success: false, message: 'Subject not found.' });
     }
+
+    // Optional update of studyGoal or examDate during import
+    if (studyGoal !== undefined) {
+      subject.studyGoal = studyGoal === 'general' ? 'general' : 'exam';
+      if (subject.studyGoal === 'general') {
+        subject.examDate = null;
+      }
+    }
+    if (examDate !== undefined && subject.studyGoal === 'exam') {
+      const exam = new Date(examDate);
+      if (!isNaN(exam.getTime())) {
+        subject.examDate = exam;
+      }
+    }
+    await subject.save();
 
     if (!Array.isArray(topics) || topics.length === 0) {
       return res.status(400).json({ success: false, message: 'Please provide an array of topics to import.' });
@@ -440,6 +506,124 @@ const importSyllabusTopics = async (req, res, next) => {
   }
 };
 
+// @desc    Extract structured units & topics from an uploaded syllabus PDF preview without pre-existing subject
+// @route   POST /api/subjects/syllabus/extract-preview
+const extractSyllabusPreview = async (req, res, next) => {
+  try {
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ success: false, message: 'Please upload a valid syllabus PDF file.' });
+    }
+
+    const { text, numPages } = await extractTextFromPdfBuffer(req.file.buffer);
+    console.log(`[PDF Preview Extraction]: Extracted ${text.length} characters from ${numPages} page(s).`);
+
+    // Detect candidate subject title
+    const firstLines = text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 10);
+    const candidateName = firstLines.find((l) => l.length >= 3 && l.length <= 60 && !/syllabus|course outline|semester|university|department/i.test(l)) || 'New Subject';
+
+    const result = await extractSyllabusTopics(text, candidateName);
+    const totalExtracted = (result.units || []).reduce((acc, u) => acc + (u.topics ? u.topics.length : 0), 0);
+
+    res.json({
+      success: true,
+      suggestedName: candidateName,
+      numPages,
+      units: result.units,
+      source: result.source,
+      warning: result.warning || null,
+      totalExtracted,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Create a new subject and bulk import topics from PDF in one atomic operation
+// @route   POST /api/subjects/syllabus/create-with-topics
+const createSubjectWithTopics = async (req, res, next) => {
+  try {
+    let { name, color, studyGoal, examDate, priorityWeight, topics } = req.body;
+
+    if (!name || !name.trim()) {
+      return res.status(400).json({ success: false, message: 'Please enter a subject name.' });
+    }
+    name = name.trim();
+    if (name.length > 80) {
+      return res.status(400).json({ success: false, message: 'Subject name cannot exceed 80 characters.' });
+    }
+
+    const resolvedGoal = studyGoal === 'general' ? 'general' : 'exam';
+    let exam = null;
+    if (resolvedGoal === 'exam') {
+      if (!examDate) {
+        return res.status(400).json({ success: false, message: 'Please provide an exam date for Exam Preparation.' });
+      }
+      exam = new Date(examDate);
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      if (isNaN(exam.getTime()) || exam < todayStart) {
+        return res.status(400).json({ success: false, message: 'Exam date must be today or in the future.' });
+      }
+    }
+
+    const priority = Math.min(5, Math.max(1, Number(priorityWeight) || 3));
+
+    const duplicate = await Subject.findOne({
+      userId: req.user.userId,
+      name: { $regex: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+    });
+    if (duplicate) {
+      return res.status(400).json({ success: false, message: `You already have a subject named "${name}".` });
+    }
+
+    const subject = await Subject.create({
+      userId: req.user.userId,
+      name,
+      color: color || '#4f46e5',
+      studyGoal: resolvedGoal,
+      examDate: exam,
+      priorityWeight: priority,
+    });
+
+    let insertedDocs = [];
+    if (Array.isArray(topics) && topics.length > 0) {
+      const validTopics = [];
+      const seen = new Set();
+      for (const t of topics) {
+        const rawTitle = typeof t === 'string' ? t : t?.title;
+        if (!rawTitle || typeof rawTitle !== 'string') continue;
+        const cleanTitle = rawTitle.trim().slice(0, 120);
+        if (cleanTitle.length < 2 || seen.has(cleanTitle.toLowerCase())) continue;
+        seen.add(cleanTitle.toLowerCase());
+        validTopics.push({
+          subjectId: subject._id,
+          userId: req.user.userId,
+          title: cleanTitle,
+          estimatedHours: Math.min(50, Math.max(0.5, Number(t?.estimatedHours) || 2)),
+          difficulty: Math.min(5, Math.max(1, Math.round(Number(t?.difficulty) || 3))),
+          confidenceLevel: Math.min(5, Math.max(1, Math.round(Number(t?.confidenceLevel) || 3))),
+          completedHours: 0,
+          status: 'PENDING',
+        });
+      }
+      if (validTopics.length > 0) {
+        insertedDocs = await Topic.insertMany(validTopics);
+      }
+    }
+
+    res.status(201).json({
+      success: true,
+      data: {
+        ...subject.toObject(),
+        topics: insertedDocs,
+        totalTopics: insertedDocs.length,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getSubjects,
   createSubject,
@@ -450,4 +634,6 @@ module.exports = {
   deleteTopic,
   extractSyllabus,
   importSyllabusTopics,
+  extractSyllabusPreview,
+  createSubjectWithTopics,
 };

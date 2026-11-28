@@ -725,6 +725,196 @@
   gap: 0.5rem;
 }
 
+/* Dual Study Goals & Subject Styling */
+.btn-outline-syllabus {
+  background: #ffffff;
+  color: var(--primary);
+  border: 1.5px solid var(--primary);
+  padding: 0.55rem 1rem;
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+.btn-outline-syllabus:hover {
+  background: var(--primary-light);
+}
+
+.subject-title-area {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.subject-name-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.goal-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.12rem 0.45rem;
+  border-radius: var(--radius-full);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.goal-badge.goal-exam {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+.goal-badge.goal-general {
+  background: #ecfdf5;
+  color: #047857;
+}
+.past-badge {
+  background: #f1f5f9 !important;
+  color: #64748b !important;
+  font-weight: 600 !important;
+  animation: none !important;
+}
+.general-study-label {
+  font-size: 0.82rem;
+  color: #059669;
+  font-weight: 500;
+}
+.btn-icon-action {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 0.95rem;
+  padding: 0.2rem 0.4rem;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  transition: all 0.15s ease;
+}
+.btn-edit-subj:hover {
+  color: var(--primary);
+  background: var(--primary-light);
+}
+
+/* Goal Toggle Group */
+.goal-toggle-group {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+.btn-goal-toggle {
+  flex: 1;
+  padding: 0.6rem 0.75rem;
+  border: 1.5px solid var(--border);
+  background: #ffffff;
+  border-radius: var(--radius-md);
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: center;
+}
+.btn-goal-toggle:hover {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+.btn-goal-toggle.active {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary-text);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.general-study-note {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: var(--radius-md);
+  padding: 0.65rem 0.85rem;
+  font-size: 0.82rem;
+  color: #166534;
+  line-height: 1.4;
+  margin-bottom: 0.5rem;
+}
+.field-hint {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 0.25rem;
+}
+.empty-actions {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 0.5rem;
+}
+
+/* PDF Modal Enhancements */
+.pdf-new-subject-form {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: var(--radius-md);
+  padding: 0.85rem 1rem;
+  margin-bottom: 0.75rem;
+}
+.form-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-end;
+}
+.flex-2 { flex: 2; }
+.flex-1 { flex: 1; }
+.goal-toggle-group-sm {
+  display: flex;
+  gap: 0.35rem;
+}
+.btn-goal-sm {
+  flex: 1;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-goal-sm.active {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary-text);
+}
+.general-study-note-sm {
+  font-size: 0.78rem;
+  color: #059669;
+  margin-top: 0.35rem;
+}
+.pdf-existing-subject-goal-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: var(--radius-md);
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+  flex-wrap: wrap;
+}
+.goal-bar-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+.input-exam-date-sm {
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+}
+
 @media (max-width: 640px) {
   .subjects-grid {
     grid-template-columns: 1fr;
@@ -748,5 +938,9 @@
   }
   .right-actions {
     justify-content: flex-end;
+  }
+  .form-row {
+    flex-direction: column;
+    align-items: stretch;
   }
 }

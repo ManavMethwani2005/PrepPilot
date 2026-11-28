@@ -8,6 +8,9 @@ const { generatePlanAdvice } = require('../services/geminiService');
 
 // @desc    Generate a new deterministic study plan with Gemini strategic insights
 // @route   POST /api/plans/generate
+// @note    Idempotency Guarantee: This endpoint strictly reads Subject and Topic records.
+//          It only mutates StudyPlan (archives old, creates new) and Session (replaces SCHEDULED slots).
+//          Existing subjects and topics are never deleted, hidden, or mutated across regenerations.
 const generatePlan = async (req, res, next) => {
   try {
     const user = await User.findById(req.user.userId);
@@ -21,12 +24,31 @@ const generatePlan = async (req, res, next) => {
     if (!subjects.length) {
       return res.status(400).json({
         success: false,
-        message: 'Please add at least one subject with an upcoming exam date before generating a schedule.',
+        message: 'Please add at least one subject before generating a schedule.',
       });
     }
 
-    // Verify user has pending topics
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+
+    // Schedulable subjects include all General Study subjects and upcoming Exam Preparation subjects
+    const schedulableSubjects = subjects.filter((s) => {
+      const isGeneral = s.studyGoal === 'general' || !s.examDate;
+      if (isGeneral) return true;
+      return new Date(s.examDate) >= todayStart;
+    });
+
+    if (!schedulableSubjects.length) {
+      return res.status(400).json({
+        success: false,
+        message: 'All your exam preparation subjects have exam dates in the past. Please update their exam dates or switch them to General Study.',
+      });
+    }
+
+    // Verify user has pending topics among schedulable subjects
+    const schedulableSubjectIds = schedulableSubjects.map((s) => s._id);
     const totalTopicsCount = await Topic.countDocuments({
+      subjectId: { $in: schedulableSubjectIds },
       userId: req.user.userId,
       status: { $in: ['PENDING', 'IN_PROGRESS'] },
     });
@@ -34,27 +56,27 @@ const generatePlan = async (req, res, next) => {
     if (totalTopicsCount === 0) {
       return res.status(400).json({
         success: false,
-        message: 'Please add at least one topic or chapter to your subjects before generating a schedule.',
-      });
-    }
-
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-
-    // Verify at least one subject has exam date in the future
-    const futureSubjects = subjects.filter((s) => new Date(s.examDate) >= todayStart);
-    if (!futureSubjects.length) {
-      return res.status(400).json({
-        success: false,
-        message: 'All your subjects have exam dates in the past. Please update exam dates to future dates.',
+        message: 'Please add at least one topic or chapter to your active subjects before generating a schedule.',
       });
     }
 
     const planStart = startDate ? new Date(startDate) : new Date();
     planStart.setHours(0, 0, 0, 0);
 
-    const latestExamDate = futureSubjects[futureSubjects.length - 1].examDate;
-    const planEnd = endDate ? new Date(endDate) : new Date(latestExamDate);
+    const activeExamSubjects = schedulableSubjects.filter((s) => s.studyGoal !== 'general' && s.examDate);
+    let defaultEndDate;
+    if (activeExamSubjects.length > 0) {
+      const examDates = activeExamSubjects.map((s) => new Date(s.examDate).getTime());
+      const maxExamTime = Math.max(...examDates);
+      const minWindow = new Date(planStart);
+      minWindow.setDate(minWindow.getDate() + 14);
+      defaultEndDate = new Date(Math.max(maxExamTime, minWindow.getTime()));
+    } else {
+      defaultEndDate = new Date(planStart);
+      defaultEndDate.setDate(defaultEndDate.getDate() + 14);
+    }
+
+    const planEnd = endDate ? new Date(endDate) : defaultEndDate;
     planEnd.setHours(23, 59, 59, 999);
 
     if (planEnd < planStart) {
@@ -73,9 +95,10 @@ const generatePlan = async (req, res, next) => {
     );
 
     // 2. Prepare summary metrics for Gemini
-    const subjectSummaries = futureSubjects.map((s) => ({
+    const subjectSummaries = schedulableSubjects.map((s) => ({
       name: s.name,
-      examDate: s.examDate.toISOString().split('T')[0],
+      studyGoal: s.studyGoal || (s.examDate ? 'exam' : 'general'),
+      examDate: s.examDate ? s.examDate.toISOString().split('T')[0] : 'None (General Study)',
       priority: s.priorityWeight,
     }));
 

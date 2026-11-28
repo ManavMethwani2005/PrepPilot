@@ -30,6 +30,10 @@ export class RegisterComponent implements OnInit {
   }
 
   onSubmit(): void {
+    if (this.loading) {
+      return;
+    }
+
     if (!this.fullName.trim() || !this.email.trim() || !this.password) {
       this.errorMessage = 'Please complete all fields.';
       this.cdr.markForCheck();

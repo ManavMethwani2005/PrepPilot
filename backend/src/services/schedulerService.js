@@ -16,12 +16,15 @@ const generateDeterministicSchedule = async (userId, startDate, endDate, prefere
   // 1. Fetch subjects and topics for this user
   const subjects = await Subject.find({ userId }).lean();
   if (!subjects.length) {
-    throw new Error('No subjects found. Please add at least one subject with an upcoming exam date.');
+    throw new Error('No subjects found. Please add at least one subject before generating a schedule.');
   }
 
-  const subjectMap = new Map();
+  const schedulableSubjectMap = new Map();
   subjects.forEach((sub) => {
-    subjectMap.set(sub._id.toString(), sub);
+    const isGeneral = sub.studyGoal === 'general' || !sub.examDate;
+    if (isGeneral || new Date(sub.examDate) >= startDate) {
+      schedulableSubjectMap.set(sub._id.toString(), sub);
+    }
   });
 
   const topics = await Topic.find({
@@ -29,11 +32,11 @@ const generateDeterministicSchedule = async (userId, startDate, endDate, prefere
     status: { $in: ['PENDING', 'IN_PROGRESS'] },
   }).lean();
 
-  // Filter out any orphaned topics without a valid subject
-  const validTopics = topics.filter((t) => subjectMap.has(t.subjectId.toString()));
+  // Filter out any orphaned topics or topics belonging to past exam subjects
+  const validTopics = topics.filter((t) => schedulableSubjectMap.has(t.subjectId.toString()));
 
   if (!validTopics.length) {
-    throw new Error('No pending topics found. Please add topics to your subjects.');
+    throw new Error('No pending topics found. Please add topics to your active subjects.');
   }
 
   // 2. Determine slot parameters from user preferences
@@ -62,7 +65,7 @@ const generateDeterministicSchedule = async (userId, startDate, endDate, prefere
 
   // 3. Prepare topic working queue with remaining hours and priority scores
   const topicQueue = validTopics.map((t) => {
-    const sub = subjectMap.get(t.subjectId.toString());
+    const sub = schedulableSubjectMap.get(t.subjectId.toString());
     const remainingHours = Math.max(0.5, t.estimatedHours - (t.completedHours || 0));
     const { priorityScore, daysUntilExam } = calculateTopicPriority(t, sub, startDate);
 
@@ -72,7 +75,7 @@ const generateDeterministicSchedule = async (userId, startDate, endDate, prefere
       remainingHours,
       priorityScore,
       daysUntilExam,
-      examDate: new Date(sub.examDate),
+      examDate: sub.examDate ? new Date(sub.examDate) : null,
       sessionsNeeded: Math.ceil((remainingHours * 60) / sessionDuration),
       allocatedSessions: 0,
     };
@@ -80,16 +83,19 @@ const generateDeterministicSchedule = async (userId, startDate, endDate, prefere
 
   // Sort queue deterministically:
   // Primary: Priority score descending
-  // Secondary: Exam date ascending (closer exam first)
+  // Secondary: Exam date ascending (closer exam first, exams before non-exams)
   // Tertiary: Difficulty descending
   // Quaternary: Title alphabetical for stable ordering
   topicQueue.sort((a, b) => {
     if (Math.abs(b.priorityScore - a.priorityScore) > 0.001) {
       return b.priorityScore - a.priorityScore;
     }
-    if (a.examDate.getTime() !== b.examDate.getTime()) {
+    if (a.examDate && b.examDate && a.examDate.getTime() !== b.examDate.getTime()) {
       return a.examDate.getTime() - b.examDate.getTime();
     }
+    if (a.examDate && !b.examDate) return -1;
+    if (!a.examDate && b.examDate) return 1;
+
     if (b.difficulty !== a.difficulty) {
       return b.difficulty - a.difficulty;
     }
@@ -143,7 +149,7 @@ const generateDeterministicSchedule = async (userId, startDate, endDate, prefere
       if (completedTopicIdsForRevision.size > 0 && slotIndex === 0) {
         for (const revTopicId of completedTopicIdsForRevision) {
           const cand = topicQueue.find((t) => t._id.toString() === revTopicId);
-          if (cand && dayObj < cand.examDate) {
+          if (cand && (!cand.examDate || dayObj < cand.examDate)) {
             revisionCandidate = cand;
             completedTopicIdsForRevision.delete(revTopicId);
             break;
@@ -170,19 +176,18 @@ const generateDeterministicSchedule = async (userId, startDate, endDate, prefere
       // Candidate Selection with Energy Peak alignment:
       // If EARLY_DAY: slotIndex 0 takes highest priority in queue
       // If LATE_DAY: slotIndex (maxDailySlots-1) takes highest priority; earlier slots take practice/review
+      const isCandidateEligible = (t) => t.allocatedSessions < t.sessionsNeeded && (!t.examDate || dayObj <= t.examDate);
       let validCandidateIndex = -1;
 
       if (energyPeak === 'LATE_DAY' && maxDailySlots > 1 && slotIndex < maxDailySlots - 1) {
         // Look for moderate priority topic first
         validCandidateIndex = topicQueue.findIndex(
-          (t, idx) => idx > 0 && t.allocatedSessions < t.sessionsNeeded && dayObj <= t.examDate
+          (t, idx) => idx > 0 && isCandidateEligible(t)
         );
       }
 
       if (validCandidateIndex === -1) {
-        validCandidateIndex = topicQueue.findIndex(
-          (t) => t.allocatedSessions < t.sessionsNeeded && dayObj <= t.examDate
-        );
+        validCandidateIndex = topicQueue.findIndex((t) => isCandidateEligible(t));
       }
 
       if (validCandidateIndex !== -1) {
@@ -208,7 +213,7 @@ const generateDeterministicSchedule = async (userId, startDate, endDate, prefere
         }
       } else {
         // If all urgent topics before exam are covered, allocate practice or buffer
-        const anyFutureCandidate = topicQueue.find((t) => dayObj <= t.examDate);
+        const anyFutureCandidate = topicQueue.find((t) => !t.examDate || dayObj <= t.examDate);
         if (anyFutureCandidate) {
           plannedSessions.push({
             userId,

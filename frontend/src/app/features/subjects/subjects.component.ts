@@ -2,7 +2,7 @@ import { Component, OnInit, inject, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { finalize } from 'rxjs';
+import { finalize, Observable } from 'rxjs';
 import { SubjectService } from '../../core/services/subject.service';
 import { PlanService } from '../../core/services/plan.service';
 import { Subject, Topic } from '../../core/models/subject.model';
@@ -30,12 +30,30 @@ export class SubjectsComponent implements OnInit {
 
   colorOptions = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
 
-  newSubject = {
+  newSubject: {
+    name: string;
+    studyGoal: 'exam' | 'general';
+    examDate: string;
+    color: string;
+    priorityWeight: number;
+  } = {
     name: '',
+    studyGoal: 'exam',
     examDate: '',
     color: '#4f46e5',
     priorityWeight: 3,
   };
+
+  showEditModal = false;
+  editingSubject: {
+    _id: string;
+    name: string;
+    studyGoal: 'exam' | 'general';
+    examDate: string;
+    color: string;
+    priorityWeight: number;
+  } | null = null;
+  editModalError = '';
 
   newTopic = {
     title: '',
@@ -50,11 +68,10 @@ export class SubjectsComponent implements OnInit {
   private cdr = inject(ChangeDetectorRef);
 
   get minExamDate(): string {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const month = String(tomorrow.getMonth() + 1).padStart(2, '0');
-    const day = String(tomorrow.getDate()).padStart(2, '0');
-    return `${tomorrow.getFullYear()}-${month}-${day}`;
+    const today = new Date();
+    const month = String(today.getMonth() + 1).padStart(2, '0');
+    const day = String(today.getDate()).padStart(2, '0');
+    return `${today.getFullYear()}-${month}-${day}`;
   }
 
   ngOnInit(): void {
@@ -81,9 +98,35 @@ export class SubjectsComponent implements OnInit {
     });
   }
 
-  getDaysUntil(dateStr: string): number {
-    const diff = new Date(dateStr).getTime() - new Date().getTime();
-    return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
+  isExamGoal(subject: Subject): boolean {
+    return (subject.studyGoal || (subject.examDate ? 'exam' : 'general')) === 'exam';
+  }
+
+  isPastExam(subject: Subject): boolean {
+    if (!this.isExamGoal(subject) || !subject.examDate) return false;
+    const examDate = new Date(subject.examDate);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return examDate.getTime() < today.getTime();
+  }
+
+  getDaysUntil(dateStr?: string | null): number {
+    if (!dateStr) return 0;
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const target = new Date(dateStr);
+    target.setHours(0, 0, 0, 0);
+    const diff = target.getTime() - todayStart.getTime();
+    return Math.ceil(diff / (1000 * 60 * 60 * 24));
+  }
+
+  getExamStatusText(subject: Subject): string {
+    if (!this.isExamGoal(subject)) return 'No exam date';
+    if (this.isPastExam(subject)) return 'Exam completed';
+    const days = this.getDaysUntil(subject.examDate);
+    if (days === 0) return 'Exam Today 🔥';
+    if (days === 1) return 'Tomorrow 🔥';
+    return `${days} days left`;
   }
 
   getTotalTopics(): number {
@@ -114,16 +157,80 @@ export class SubjectsComponent implements OnInit {
 
   saveSubject(): void {
     this.subjectModalError = '';
-    this.subjectService.createSubject(this.newSubject).subscribe({
+    const payload: Partial<Subject> = {
+      name: this.newSubject.name.trim(),
+      studyGoal: this.newSubject.studyGoal,
+      examDate: this.newSubject.studyGoal === 'exam' ? this.newSubject.examDate : null,
+      color: this.newSubject.color,
+      priorityWeight: this.newSubject.priorityWeight,
+    };
+
+    this.subjectService.createSubject(payload).subscribe({
       next: () => {
         this.showSubjectModal = false;
         this.subjectModalError = '';
-        this.newSubject = { name: '', examDate: '', color: '#4f46e5', priorityWeight: 3 };
+        this.newSubject = { name: '', studyGoal: 'exam', examDate: '', color: '#4f46e5', priorityWeight: 3 };
         this.loadSubjects();
         this.cdr.detectChanges();
       },
       error: (err) => {
         this.subjectModalError = err.userMessage || err.error?.message || 'Failed to save subject.';
+        this.cdr.detectChanges();
+      },
+    });
+  }
+
+  openEditSubjectModal(subject: Subject): void {
+    const goal = (subject.studyGoal || (subject.examDate ? 'exam' : 'general')) as 'exam' | 'general';
+    let dateStr = '';
+    if (subject.examDate) {
+      const d = new Date(subject.examDate);
+      const year = d.getFullYear();
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      dateStr = `${year}-${month}-${day}`;
+    }
+
+    this.editingSubject = {
+      _id: subject._id,
+      name: subject.name,
+      studyGoal: goal,
+      examDate: dateStr,
+      color: subject.color || '#4f46e5',
+      priorityWeight: subject.priorityWeight || 3,
+    };
+    this.editModalError = '';
+    this.showEditModal = true;
+    this.cdr.detectChanges();
+  }
+
+  saveEditSubject(): void {
+    if (!this.editingSubject) return;
+    this.editModalError = '';
+
+    if (this.editingSubject.studyGoal === 'exam' && !this.editingSubject.examDate) {
+      this.editModalError = 'Please provide an exam date for Exam Preparation.';
+      return;
+    }
+
+    const payload: Partial<Subject> = {
+      name: this.editingSubject.name.trim(),
+      studyGoal: this.editingSubject.studyGoal,
+      examDate: this.editingSubject.studyGoal === 'exam' ? this.editingSubject.examDate : null,
+      color: this.editingSubject.color,
+      priorityWeight: this.editingSubject.priorityWeight,
+    };
+
+    this.subjectService.updateSubject(this.editingSubject._id, payload).subscribe({
+      next: () => {
+        this.showEditModal = false;
+        this.editingSubject = null;
+        this.editModalError = '';
+        this.loadSubjects();
+        this.cdr.detectChanges();
+      },
+      error: (err) => {
+        this.editModalError = err.userMessage || err.error?.message || 'Failed to update subject.';
         this.cdr.detectChanges();
       },
     });
@@ -182,6 +289,7 @@ export class SubjectsComponent implements OnInit {
   }
 
   onGeneratePlan(): void {
+    if (this.generatingPlan) return;
     this.generatingPlan = true;
     this.planError = '';
     this.cdr.detectChanges();
@@ -189,11 +297,14 @@ export class SubjectsComponent implements OnInit {
     this.planService.generatePlan().subscribe({
       next: () => {
         this.generatingPlan = false;
+        this.loadSubjects();
         this.router.navigate(['/timetable']);
       },
       error: (err) => {
         this.generatingPlan = false;
         this.planError = err.userMessage || err.error?.message || 'Failed to generate study plan.';
+        this.loadSubjects();
+        this.cdr.detectChanges();
       },
     });
   }
@@ -201,6 +312,7 @@ export class SubjectsComponent implements OnInit {
   // --- SYLLABUS PDF IMPORT METHODS ---
 
   showPdfModal = false;
+  isCreatingSubjectFromPdf = false;
   activeSubjectForPdf: Subject | null = null;
   pdfFile: File | null = null;
   pdfFileName = '';
@@ -212,6 +324,17 @@ export class SubjectsComponent implements OnInit {
   pdfSource = '';
   pdfModalStep: 'upload' | 'review' = 'upload';
   successBanner = '';
+
+  pdfSubjectGoal: 'exam' | 'general' = 'exam';
+  pdfSubjectExamDate = '';
+
+  pdfNewSubject = {
+    name: '',
+    studyGoal: 'general' as 'exam' | 'general',
+    examDate: '',
+    color: '#4f46e5',
+    priorityWeight: 3,
+  };
 
   extractedUnits: Array<{
     unitName: string;
@@ -226,6 +349,32 @@ export class SubjectsComponent implements OnInit {
 
   openPdfModal(subject: Subject): void {
     this.activeSubjectForPdf = subject;
+    this.isCreatingSubjectFromPdf = false;
+    this.pdfSubjectGoal = (subject.studyGoal || (subject.examDate ? 'exam' : 'general')) as 'exam' | 'general';
+    this.pdfSubjectExamDate = subject.examDate ? subject.examDate.split('T')[0] : '';
+    this.pdfFile = null;
+    this.pdfFileName = '';
+    this.pdfFileSize = '';
+    this.pdfExtracting = false;
+    this.pdfImporting = false;
+    this.pdfModalError = '';
+    this.pdfWarning = '';
+    this.pdfSource = '';
+    this.pdfModalStep = 'upload';
+    this.extractedUnits = [];
+    this.showPdfModal = true;
+  }
+
+  openPdfCreateModal(): void {
+    this.activeSubjectForPdf = null;
+    this.isCreatingSubjectFromPdf = true;
+    this.pdfNewSubject = {
+      name: '',
+      studyGoal: 'general',
+      examDate: '',
+      color: '#4f46e5',
+      priorityWeight: 3,
+    };
     this.pdfFile = null;
     this.pdfFileName = '';
     this.pdfFileSize = '';
@@ -243,6 +392,7 @@ export class SubjectsComponent implements OnInit {
     if (this.pdfExtracting || this.pdfImporting) return;
     this.showPdfModal = false;
     this.activeSubjectForPdf = null;
+    this.isCreatingSubjectFromPdf = false;
   }
 
   onPdfFileDropped(event: DragEvent): void {
@@ -283,17 +433,17 @@ export class SubjectsComponent implements OnInit {
   }
 
   extractSyllabusPdf(): void {
-    if (!this.activeSubjectForPdf || !this.pdfFile || this.pdfExtracting) return;
+    if (!this.pdfFile || this.pdfExtracting) return;
 
     this.pdfExtracting = true;
     this.pdfModalError = '';
     this.pdfWarning = '';
 
-    const subjectId = this.activeSubjectForPdf._id;
-    const file = this.pdfFile;
+    const obs$: Observable<any> = this.activeSubjectForPdf
+      ? this.subjectService.extractSyllabusPdf(this.activeSubjectForPdf._id, this.pdfFile)
+      : this.subjectService.extractSyllabusPreview(this.pdfFile);
 
-    this.subjectService
-      .extractSyllabusPdf(subjectId, file)
+    obs$
       .pipe(
         finalize(() => {
           this.pdfExtracting = false;
@@ -305,6 +455,10 @@ export class SubjectsComponent implements OnInit {
           try {
             this.pdfSource = res?.source || res?.data?.source || 'fallback';
             this.pdfWarning = res?.warning || res?.data?.warning || '';
+
+            if (this.isCreatingSubjectFromPdf && res?.suggestedName) {
+              this.pdfNewSubject.name = res.suggestedName;
+            }
 
             // Safe extraction of existing topic titles
             const rawTitles = res?.existingTopicTitles || res?.data?.existingTopicTitles || [];
@@ -410,7 +564,7 @@ export class SubjectsComponent implements OnInit {
   }
 
   confirmImportTopics(): void {
-    if (!this.activeSubjectForPdf || this.pdfImporting) return;
+    if (this.pdfImporting) return;
 
     const selectedTopics: Array<{ title: string; estimatedHours: number; difficulty: number; confidenceLevel: number }> = [];
 
@@ -432,6 +586,61 @@ export class SubjectsComponent implements OnInit {
       return;
     }
 
+    // Branch A: Creating a new subject directly from PDF
+    if (this.isCreatingSubjectFromPdf) {
+      if (!this.pdfNewSubject.name || !this.pdfNewSubject.name.trim()) {
+        this.pdfModalError = 'Please enter a subject name.';
+        return;
+      }
+      if (this.pdfNewSubject.studyGoal === 'exam' && !this.pdfNewSubject.examDate) {
+        this.pdfModalError = 'Please select an exam date for Exam Preparation.';
+        return;
+      }
+
+      this.pdfImporting = true;
+      this.pdfModalError = '';
+
+      this.subjectService
+        .createSubjectWithTopics({
+          name: this.pdfNewSubject.name.trim(),
+          color: this.pdfNewSubject.color,
+          studyGoal: this.pdfNewSubject.studyGoal,
+          examDate: this.pdfNewSubject.studyGoal === 'exam' ? this.pdfNewSubject.examDate : null,
+          priorityWeight: this.pdfNewSubject.priorityWeight,
+          topics: selectedTopics,
+        })
+        .pipe(
+          finalize(() => {
+            this.pdfImporting = false;
+            this.cdr.detectChanges();
+          })
+        )
+        .subscribe({
+          next: (res) => {
+            this.pdfImporting = false;
+            this.showPdfModal = false;
+            this.successBanner = `🎉 Successfully created "${res.data?.name || this.pdfNewSubject.name}" with ${selectedTopics.length} topics!`;
+            setTimeout(() => (this.successBanner = ''), 6000);
+            this.loadSubjects();
+            this.cdr.detectChanges();
+          },
+          error: (err) => {
+            this.pdfImporting = false;
+            this.pdfModalError = err.error?.message || err.userMessage || 'Failed to create subject. Please try again.';
+            this.cdr.detectChanges();
+          },
+        });
+      return;
+    }
+
+    // Branch B: Importing into an existing subject
+    if (!this.activeSubjectForPdf) return;
+
+    if (this.pdfSubjectGoal === 'exam' && !this.pdfSubjectExamDate) {
+      this.pdfModalError = 'Please select an exam date for Exam Preparation.';
+      return;
+    }
+
     this.pdfImporting = true;
     this.pdfModalError = '';
 
@@ -439,7 +648,12 @@ export class SubjectsComponent implements OnInit {
     const subjectName = this.activeSubjectForPdf.name;
 
     this.subjectService
-      .importTopics(subjectId, selectedTopics)
+      .importTopics(
+        subjectId,
+        selectedTopics,
+        this.pdfSubjectGoal,
+        this.pdfSubjectGoal === 'exam' ? this.pdfSubjectExamDate : null
+      )
       .pipe(
         finalize(() => {
           this.pdfImporting = false;
@@ -456,6 +670,8 @@ export class SubjectsComponent implements OnInit {
           // Instantly update subject topics & counts in local memory
           const targetSubject = this.subjects.find((s) => s._id === subjectId);
           if (targetSubject && res.data) {
+            targetSubject.studyGoal = this.pdfSubjectGoal;
+            targetSubject.examDate = this.pdfSubjectGoal === 'exam' ? this.pdfSubjectExamDate : null;
             targetSubject.topics = res.data;
             targetSubject.totalTopics = res.summary?.totalTopics ?? res.data.length;
             targetSubject.totalHours = res.summary?.totalHours ?? 0;

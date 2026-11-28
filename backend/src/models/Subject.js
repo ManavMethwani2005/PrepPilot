@@ -18,9 +18,14 @@ const subjectSchema = new mongoose.Schema(
       default: '#3B82F6',
       match: [/^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/, 'Please provide a valid hex color code'],
     },
+    studyGoal: {
+      type: String,
+      enum: ['exam', 'general'],
+      default: 'exam',
+    },
     examDate: {
       type: Date,
-      required: [true, 'Exam date is required'],
+      default: null,
       index: true,
     },
     priorityWeight: {

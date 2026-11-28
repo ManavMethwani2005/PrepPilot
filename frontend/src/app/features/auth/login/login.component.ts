@@ -36,6 +36,10 @@ export class LoginComponent implements OnInit {
   }
 
   onSubmit(): void {
+    if (this.loading) {
+      return;
+    }
+
     if (!this.email.trim() || !this.password) {
       this.errorMessage = 'Please enter both email and password.';
       this.cdr.markForCheck();

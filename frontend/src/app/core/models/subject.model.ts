@@ -17,7 +17,8 @@ export interface Subject {
   userId?: string;
   name: string;
   color: string;
-  examDate: string;
+  studyGoal?: 'exam' | 'general';
+  examDate?: string | null;
   priorityWeight: number; // 1 to 5
   topics?: Topic[];
   totalTopics?: number;

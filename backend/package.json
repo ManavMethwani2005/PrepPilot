@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node test-engine.js && node test-syllabus.js"
+    "test": "node test-engine.js && node test-syllabus.js && node test-regeneration-idempotency.js && node test-optional-exam-date.js"
   },
   "engines": {
     "node": ">=18.0.0"

@@ -56,14 +56,44 @@ export class SubjectService {
     return this.http.post<any>(`${this.apiUrl}/${subjectId}/syllabus/extract`, formData);
   }
 
-  importTopics(subjectId: string, topics: any[]): Observable<{
+  importTopics(
+    subjectId: string,
+    topics: any[],
+    studyGoal?: 'exam' | 'general',
+    examDate?: string | null
+  ): Observable<{
     success: boolean;
     count: number;
     skippedDuplicates: number;
     data: Topic[];
     summary: { totalTopics: number; totalHours: number; completedHours?: number; progressPercent: number };
   }> {
-    return this.http.post<any>(`${this.apiUrl}/${subjectId}/syllabus/import-topics`, { topics });
+    return this.http.post<any>(`${this.apiUrl}/${subjectId}/syllabus/import-topics`, { topics, studyGoal, examDate });
+  }
+
+  extractSyllabusPreview(file: File): Observable<{
+    success: boolean;
+    suggestedName?: string;
+    numPages?: number;
+    units?: Array<{ unitName?: string; title?: string; topics?: Array<{ title?: string; estimatedHours?: number; difficulty?: number }> }>;
+    source?: string;
+    warning?: string;
+    totalExtracted?: number;
+  }> {
+    const formData = new FormData();
+    formData.append('syllabusPdf', file);
+    return this.http.post<any>(`${this.apiUrl}/syllabus/extract-preview`, formData);
+  }
+
+  createSubjectWithTopics(payload: {
+    name: string;
+    color?: string;
+    studyGoal?: 'exam' | 'general';
+    examDate?: string | null;
+    priorityWeight?: number;
+    topics?: any[];
+  }): Observable<{ success: boolean; data: Subject }> {
+    return this.http.post<any>(`${this.apiUrl}/syllabus/create-with-topics`, payload);
   }
 }
 
