@@ -375,11 +375,27 @@ const extractSyllabus = async (req, res, next) => {
     }
 
     // 1. Extract plain text from in-memory PDF buffer
-    const { text, numPages } = await extractTextFromPdfBuffer(req.file.buffer);
+    let text, numPages;
+    try {
+      ({ text, numPages } = await extractTextFromPdfBuffer(req.file.buffer));
+    } catch (pdfError) {
+      return res.status(400).json({
+        success: false,
+        message: pdfError.message || 'Unable to read the uploaded PDF file.',
+      });
+    }
     console.log(`[PDF Extraction]: Extracted ${text.length} characters from ${numPages} page(s).`);
 
-    // 2. Extract structured units and topics via Gemini 1.5 Flash (with regex fallback)
-    const result = await extractSyllabusTopics(text, subject.name);
+    // 2. Extract structured units and topics via configured Gemini Flash model (with regex fallback)
+    let result;
+    try {
+      result = await extractSyllabusTopics(text, subject.name);
+    } catch (extractError) {
+      return res.status(422).json({
+        success: false,
+        message: extractError.message || 'Could not extract structured topics from this PDF.',
+      });
+    }
 
     // 3. Fetch existing topics in this subject for client-side duplicate badges
     const existingTopics = await Topic.find({ subjectId: subject._id, userId: req.user.userId })
@@ -514,14 +530,30 @@ const extractSyllabusPreview = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Please upload a valid syllabus PDF file.' });
     }
 
-    const { text, numPages } = await extractTextFromPdfBuffer(req.file.buffer);
+    let text, numPages;
+    try {
+      ({ text, numPages } = await extractTextFromPdfBuffer(req.file.buffer));
+    } catch (pdfError) {
+      return res.status(400).json({
+        success: false,
+        message: pdfError.message || 'Unable to read the uploaded PDF file.',
+      });
+    }
     console.log(`[PDF Preview Extraction]: Extracted ${text.length} characters from ${numPages} page(s).`);
 
     // Detect candidate subject title
     const firstLines = text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 10);
     const candidateName = firstLines.find((l) => l.length >= 3 && l.length <= 60 && !/syllabus|course outline|semester|university|department/i.test(l)) || 'New Subject';
 
-    const result = await extractSyllabusTopics(text, candidateName);
+    let result;
+    try {
+      result = await extractSyllabusTopics(text, candidateName);
+    } catch (extractError) {
+      return res.status(422).json({
+        success: false,
+        message: extractError.message || 'Could not extract structured topics from this PDF.',
+      });
+    }
     const totalExtracted = (result.units || []).reduce((acc, u) => acc + (u.topics ? u.topics.length : 0), 0);
 
     res.json({

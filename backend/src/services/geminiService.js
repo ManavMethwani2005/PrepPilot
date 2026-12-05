@@ -1,8 +1,8 @@
-const { getGeminiClient } = require('../config/gemini');
+const { getGeminiClient, getGeminiModelName } = require('../config/gemini');
 
 /**
  * Generates personalized strategic advice for a generated study plan.
- * Cost-effective: Uses gemini-1.5-flash, strictly capped token count, and robust fallback templates.
+ * Cost-effective: Uses configured Gemini Flash model (GEMINI_MODEL), strictly capped token count, and robust fallback templates.
  */
 const generatePlanAdvice = async ({ totalSessions, totalHours, subjectSummaries, preferences }) => {
   const fallbackAdvice = {
@@ -18,7 +18,7 @@ const generatePlanAdvice = async ({ totalSessions, totalHours, subjectSummaries,
 
   try {
     const model = client.getGenerativeModel({
-      model: 'gemini-1.5-flash',
+      model: getGeminiModelName(),
       generationConfig: {
         maxOutputTokens: 200,
         temperature: 0.7,
@@ -63,7 +63,7 @@ const getTopicStudyTip = async (topicTitle, difficulty) => {
 
   try {
     const model = client.getGenerativeModel({
-      model: 'gemini-1.5-flash',
+      model: getGeminiModelName(),
       generationConfig: { maxOutputTokens: 80, temperature: 0.6 },
     });
 
@@ -187,14 +187,18 @@ const fallbackExtractSyllabus = (text, subjectName = 'Course') => {
 };
 
 /**
- * Extracts structured units and topics from syllabus text using Gemini 1.5 Flash.
+ * Extracts structured units and topics from syllabus text using the configured Gemini Flash model.
  * Falls back to deterministic pattern-matching if Gemini is unavailable or quota is exceeded.
  *
  * @param {string} syllabusText - Plain text extracted from syllabus PDF
  * @param {string} subjectName - Subject title for context
- * @returns {Promise<{ units: Array<{ unitName: string, title: string, topics: Array<{ title: string, estimatedHours: number, difficulty: number }> }>, source: string }>}
+ * @returns {Promise<{ units: Array<{ unitName: string, title: string, topics: Array<{ title: string, estimatedHours: number, difficulty: number }> }>, source: string, model?: string, warning?: string }>}
  */
 const extractSyllabusTopics = async (syllabusText, subjectName = 'Course') => {
+  if (!syllabusText || typeof syllabusText !== 'string' || syllabusText.trim().length < 10) {
+    throw new Error('The uploaded PDF appears to be empty or contains too little readable text.');
+  }
+
   const client = getGeminiClient();
 
   if (!client) {
@@ -203,16 +207,18 @@ const extractSyllabusTopics = async (syllabusText, subjectName = 'Course') => {
     return {
       units: fallbackUnits,
       source: 'fallback',
-      warning: 'Gemini API key is not configured. Topics extracted using PrepPilot deterministic pattern parser.',
+      warning: 'Gemini AI is not configured. Topics were extracted using PrepPilot pattern-matching.',
     };
   }
 
+  const modelName = getGeminiModelName();
+
   try {
     const model = client.getGenerativeModel({
-      model: 'gemini-1.5-flash',
+      model: modelName,
       generationConfig: {
         responseMimeType: 'application/json',
-        maxOutputTokens: 2048,
+        maxOutputTokens: 4096,
         temperature: 0.2,
       },
     });
@@ -252,26 +258,33 @@ ${truncatedText}`;
 
     const result = await model.generateContent(prompt);
     const response = await result.response;
-    const rawJson = response.text().trim();
+    const rawText = (response.text() || '').trim();
+    const cleanedJson = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
 
-    const parsed = JSON.parse(rawJson);
+    if (!cleanedJson) {
+      throw new Error('Gemini returned an empty response.');
+    }
 
-    if (!parsed || !Array.isArray(parsed.units) || parsed.units.length === 0) {
+    const parsed = JSON.parse(cleanedJson);
+    const rawUnits = Array.isArray(parsed) ? parsed : parsed?.units;
+
+    if (!Array.isArray(rawUnits) || rawUnits.length === 0) {
       throw new Error('Gemini returned an invalid units structure.');
     }
 
     // Sanitize and validate extracted units
-    const sanitizedUnits = parsed.units
+    const sanitizedUnits = rawUnits
       .map((unit) => {
-        const unitName = (unit.unitName || 'Core Topics').trim();
-        const validTopics = (unit.topics || [])
+        const unitName = (unit?.unitName || unit?.title || 'Core Topics').toString().trim();
+        const validTopics = (Array.isArray(unit?.topics) ? unit.topics : [])
           .map((t) => {
-            const title = (t.title || '').trim().replace(/^[\u2022•\-\*—]\s*/, '');
+            const rawTitle = typeof t === 'string' ? t : t?.title || t?.name || '';
+            const title = rawTitle.toString().trim().replace(/^[\u2022•\-\*—]\s*/, '');
             if (!title || title.length < 2) return null;
             return {
               title: title.slice(0, 100),
-              estimatedHours: Math.min(10, Math.max(0.5, Number(t.estimatedHours) || 2)),
-              difficulty: Math.min(5, Math.max(1, Math.round(Number(t.difficulty) || 3))),
+              estimatedHours: Math.min(10, Math.max(0.5, Number(t?.estimatedHours) || 2)),
+              difficulty: Math.min(5, Math.max(1, Math.round(Number(t?.difficulty) || 3))),
             };
           })
           .filter(Boolean);
@@ -291,6 +304,7 @@ ${truncatedText}`;
     return {
       units: sanitizedUnits,
       source: 'ai',
+      model: modelName,
     };
   } catch (error) {
     console.warn(`[Gemini Syllabus Extraction Error]: ${error.message}. Falling back to pattern-matching parser.`);
@@ -298,7 +312,7 @@ ${truncatedText}`;
     return {
       units: fallbackUnits,
       source: 'fallback',
-      warning: `AI extraction unavailable (${error.message}). Topics extracted using pattern-matching.`,
+      warning: 'Gemini AI extraction was unavailable for this request. Topics were extracted using pattern-matching.',
     };
   }
 };

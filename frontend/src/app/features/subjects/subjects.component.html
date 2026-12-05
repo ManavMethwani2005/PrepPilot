@@ -379,8 +379,11 @@
         @if (pdfModalError) {
           <div class="alert alert-danger" style="margin-top: 0.75rem;">{{ pdfModalError }}</div>
         }
+        @if (pdfModalStep === 'review' && pdfSource === 'ai' && pdfAiSuccessMessage && !pdfModalError) {
+          <div class="alert alert-success" style="margin-top: 0.75rem;">🤖 {{ pdfAiSuccessMessage }}</div>
+        }
         @if (pdfWarning) {
-          <div class="alert alert-warning" style="margin-top: 0.75rem;">{{ pdfWarning }}</div>
+          <div class="alert alert-warning" style="margin-top: 0.75rem;">📋 {{ pdfWarning }}</div>
         }
 
         <!-- Step 1: Upload PDF -->

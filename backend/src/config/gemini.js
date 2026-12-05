@@ -1,5 +1,7 @@
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
 let genAI = null;
 
 const getGeminiClient = () => {
@@ -12,4 +14,12 @@ const getGeminiClient = () => {
   return genAI;
 };
 
-module.exports = { getGeminiClient };
+const getGeminiModelName = () => {
+  const configured = process.env.GEMINI_MODEL;
+  if (configured && configured.trim() !== '') {
+    return configured.trim();
+  }
+  return DEFAULT_GEMINI_MODEL;
+};
+
+module.exports = { getGeminiClient, getGeminiModelName, DEFAULT_GEMINI_MODEL };

@@ -321,6 +321,7 @@ export class SubjectsComponent implements OnInit {
   pdfImporting = false;
   pdfModalError = '';
   pdfWarning = '';
+  pdfAiSuccessMessage = '';
   pdfSource = '';
   pdfModalStep: 'upload' | 'review' = 'upload';
   successBanner = '';
@@ -359,6 +360,7 @@ export class SubjectsComponent implements OnInit {
     this.pdfImporting = false;
     this.pdfModalError = '';
     this.pdfWarning = '';
+    this.pdfAiSuccessMessage = '';
     this.pdfSource = '';
     this.pdfModalStep = 'upload';
     this.extractedUnits = [];
@@ -382,6 +384,7 @@ export class SubjectsComponent implements OnInit {
     this.pdfImporting = false;
     this.pdfModalError = '';
     this.pdfWarning = '';
+    this.pdfAiSuccessMessage = '';
     this.pdfSource = '';
     this.pdfModalStep = 'upload';
     this.extractedUnits = [];
@@ -438,6 +441,7 @@ export class SubjectsComponent implements OnInit {
     this.pdfExtracting = true;
     this.pdfModalError = '';
     this.pdfWarning = '';
+    this.pdfAiSuccessMessage = '';
 
     const obs$: Observable<any> = this.activeSubjectForPdf
       ? this.subjectService.extractSyllabusPdf(this.activeSubjectForPdf._id, this.pdfFile)
@@ -454,7 +458,15 @@ export class SubjectsComponent implements OnInit {
         next: (res: any) => {
           try {
             this.pdfSource = res?.source || res?.data?.source || 'fallback';
-            this.pdfWarning = res?.warning || res?.data?.warning || '';
+            const warningMsg = res?.warning || res?.data?.warning || '';
+
+            if (this.pdfSource === 'ai') {
+              this.pdfAiSuccessMessage = 'Topics extracted with Gemini AI. Review, edit, or customize them below before saving.';
+              this.pdfWarning = '';
+            } else {
+              this.pdfAiSuccessMessage = '';
+              this.pdfWarning = warningMsg || 'Gemini AI extraction was unavailable. Topics were extracted using pattern-matching.';
+            }
 
             if (this.isCreatingSubjectFromPdf && res?.suggestedName) {
               this.pdfNewSubject.name = res.suggestedName;
