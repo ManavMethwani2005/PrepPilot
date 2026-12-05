@@ -186,35 +186,68 @@ async function runGeminiExtractionSuite() {
   );
   assert(emptyPdfRes.statusCode === 400, `Empty/unreadable PDF returns HTTP 400 (got ${emptyPdfRes.statusCode})`);
 
-  // 5b. Malformed XRef Recovery & Password-Protected PDF Tests
-  console.log('\n--- 5b. Malformed XRef Recovery & Password-Protected PDF Tests ---');
+  // 5b. Malformed XRef Recovery, Multipart Upload & Password-Protected PDF Tests
+  console.log('\n--- 5b. Malformed XRef Recovery, Multipart Upload & Password-Protected PDF Tests ---');
   const dbmsBuf = fs.readFileSync(path.join(testDataDir, 'PrepPilot_Test_DBMS_Syllabus.pdf'));
+  const directDbms = await extractTextFromPdfBuffer(dbmsBuf);
+  assert(
+    directDbms.text.includes('Database Management Systems'),
+    'PrepPilot_Test_DBMS_Syllabus.pdf parsed cleanly with pdfjs-dist'
+  );
+
   const malformedXrefStr = dbmsBuf.toString('latin1').replace('0000002439 00001 n', '0000002441 00001 n');
   const malformedXrefBuf = Buffer.from(malformedXrefStr, 'latin1');
 
   const recoveredPdf = await extractTextFromPdfBuffer(malformedXrefBuf);
-  assert(recoveredPdf.recoveredXref === true, 'Malformed XRef DBMS PDF triggered safe XRef recovery');
   assert(
     recoveredPdf.text.includes('Database Management Systems'),
-    'Recovered DBMS PDF contains full readable syllabus text'
+    'Malformed XRef DBMS PDF parsed and contains full readable syllabus text'
   );
 
-  // Verify Gemini AI extraction succeeds on the recovered DBMS text
+  // Verify Gemini AI extraction succeeds on the DBMS text
   const dbmsAiResult = await extractSyllabusTopics(recoveredPdf.text, 'Database Management Systems');
-  assert(dbmsAiResult.units.length >= 4, 'Extracted >= 4 units from recovered DBMS PDF');
+  assert(dbmsAiResult.units.length >= 4, 'Extracted >= 4 units from DBMS PDF');
   if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim() !== '') {
-    assert(dbmsAiResult.source === 'ai', 'Gemini AI extraction succeeded on recovered DBMS PDF');
+    assert(dbmsAiResult.source === 'ai', 'Gemini AI extraction succeeded on DBMS PDF');
   }
 
-  // Verify password-protected PDF rejection
-  const pdfParsePath = require.resolve('pdf-parse');
-  const origPdfParseExports = require(pdfParsePath);
+  // End-to-end Express + Multer multipart/form-data upload test
+  const jwt = require('jsonwebtoken');
+  const app = require('./src/app');
+  const token = jwt.sign(
+    { userId: testUser._id, email: testUser.email },
+    process.env.JWT_SECRET || 'test_secret_fallback',
+    { expiresIn: '5m' }
+  );
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  try {
+    const port = server.address().port;
+    const form = new FormData();
+    form.append('syllabusPdf', new Blob([dbmsBuf], { type: 'application/pdf' }), 'PrepPilot_Test_DBMS_Syllabus.pdf');
+    const uploadResp = await fetch(`http://127.0.0.1:${port}/api/subjects/syllabus/extract-preview`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+    const uploadJson = await uploadResp.json();
+    assert(uploadResp.status === 200, `Multipart upload of DBMS PDF returned HTTP 200 (got ${uploadResp.status})`);
+    assert(uploadJson.success === true && uploadJson.totalExtracted >= 15, `Multipart upload extracted ${uploadJson.totalExtracted} topics`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  // Verify password-protected PDF rejection via pdfjs-dist
+  const pdfjsPath = require.resolve('pdfjs-dist/legacy/build/pdf.js');
+  const origPdfjsExports = require(pdfjsPath);
   const pdfServicePath = require.resolve('./src/services/pdfService');
 
-  require.cache[pdfParsePath].exports = async () => {
-    const err = new Error('No password given');
-    err.name = 'PasswordException';
-    throw err;
+  require.cache[pdfjsPath].exports = {
+    ...origPdfjsExports,
+    getDocument: () => ({
+      promise: Promise.reject(Object.assign(new Error('No password given'), { name: 'PasswordException' })),
+    }),
   };
   delete require.cache[pdfServicePath];
   const { extractTextFromPdfBuffer: extractProtectedPdf } = require('./src/services/pdfService');
@@ -231,7 +264,7 @@ async function runGeminiExtractionSuite() {
   }
   assert(passwordCaught, 'Password-protected PDF rejected cleanly');
 
-  require.cache[pdfParsePath].exports = origPdfParseExports;
+  require.cache[pdfjsPath].exports = origPdfjsExports;
   delete require.cache[pdfServicePath];
 
   // 6. Save Extracted Topics to MongoDB (Exam Prep & General Study)
