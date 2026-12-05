@@ -27,3 +27,6 @@ coverage/
 # OS files
 .DS_Store
 Thumbs.db
+
+# TypeScript build output
+out-tsc/
