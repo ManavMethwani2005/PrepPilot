@@ -12,8 +12,15 @@ export class SubjectService {
 
   constructor(private http: HttpClient) {}
 
+  private getLocalDateParam(): string {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+
   getSubjects(): Observable<{ success: boolean; data: Subject[] }> {
-    return this.http.get<{ success: boolean; data: Subject[] }>(this.apiUrl);
+    return this.http.get<{ success: boolean; data: Subject[] }>(this.apiUrl, {
+      params: { localDate: this.getLocalDateParam() },
+    });
   }
 
   createSubject(subject: Partial<Subject>): Observable<{ success: boolean; data: Subject }> {

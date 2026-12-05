@@ -102,9 +102,19 @@ export class SubjectsComponent implements OnInit {
     return (subject.studyGoal || (subject.examDate ? 'exam' : 'general')) === 'exam';
   }
 
+  private parseLocalCalendarDate(dateStr: string): Date {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+    if (match) {
+      return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 0, 0, 0, 0);
+    }
+    const d = new Date(dateStr);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+
   isPastExam(subject: Subject): boolean {
     if (!this.isExamGoal(subject) || !subject.examDate) return false;
-    const examDate = new Date(subject.examDate);
+    const examDate = this.parseLocalCalendarDate(subject.examDate);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     return examDate.getTime() < today.getTime();
@@ -114,10 +124,9 @@ export class SubjectsComponent implements OnInit {
     if (!dateStr) return 0;
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
-    const target = new Date(dateStr);
-    target.setHours(0, 0, 0, 0);
+    const target = this.parseLocalCalendarDate(dateStr);
     const diff = target.getTime() - todayStart.getTime();
-    return Math.ceil(diff / (1000 * 60 * 60 * 24));
+    return Math.round(diff / (1000 * 60 * 60 * 24));
   }
 
   getExamStatusText(subject: Subject): string {

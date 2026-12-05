@@ -5,6 +5,7 @@ const Subject = require('../models/Subject');
 const Topic = require('../models/Topic');
 const { generateDeterministicSchedule } = require('../services/schedulerService');
 const { generatePlanAdvice } = require('../services/geminiService');
+const { cleanupExpiredExamSubjects } = require('../services/examCleanupService');
 
 // @desc    Generate a new deterministic study plan with Gemini strategic insights
 // @route   POST /api/plans/generate
@@ -169,6 +170,11 @@ const getActivePlan = async (req, res, next) => {
 const getPlanStats = async (req, res, next) => {
   try {
     const userId = req.user.userId;
+    await cleanupExpiredExamSubjects({
+      userId,
+      localDate: req.query?.localDate,
+    });
+
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);

@@ -92,10 +92,10 @@
               </div>
               <div class="exam-info">
                 @if (isExamGoal(subject)) {
-                  <span>📅 Exam: {{ subject.examDate | date: 'mediumDate' }}</span>
                   @if (isPastExam(subject)) {
                     <span class="days-badge past-badge">✓ Exam completed</span>
                   } @else {
+                    <span>📅 Exam: {{ subject.examDate | date: 'mediumDate' : 'UTC' }}</span>
                     <span class="days-badge" [class.urgent]="getDaysUntil(subject.examDate) <= 7">
                       {{ getExamStatusText(subject) }}
                     </span>

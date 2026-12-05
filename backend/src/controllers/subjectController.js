@@ -3,6 +3,7 @@ const Topic = require('../models/Topic');
 const Session = require('../models/Session');
 const { extractTextFromPdfBuffer } = require('../services/pdfService');
 const { extractSyllabusTopics } = require('../services/geminiService');
+const { cleanupExpiredExamSubjects } = require('../services/examCleanupService');
 
 // --- SUBJECT OPERATIONS ---
 
@@ -10,6 +11,11 @@ const { extractSyllabusTopics } = require('../services/geminiService');
 // @route   GET /api/subjects
 const getSubjects = async (req, res, next) => {
   try {
+    await cleanupExpiredExamSubjects({
+      userId: req.user.userId,
+      localDate: req.query?.localDate,
+    });
+
     const subjects = await Subject.find({ userId: req.user.userId }).lean();
 
     const now = Date.now();

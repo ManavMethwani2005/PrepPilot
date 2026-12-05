@@ -89,8 +89,8 @@ export class DashboardComponent implements OnInit {
           const now = new Date();
           now.setHours(0, 0, 0, 0);
           this.upcomingExams = res.data
-            .filter((s) => s.examDate && (s.studyGoal || 'exam') === 'exam' && new Date(s.examDate) >= now)
-            .sort((a, b) => new Date(a.examDate!).getTime() - new Date(b.examDate!).getTime())
+            .filter((s) => s.examDate && (s.studyGoal || 'exam') === 'exam' && this.parseLocalCalendarDate(s.examDate) >= now)
+            .sort((a, b) => this.parseLocalCalendarDate(a.examDate!).getTime() - this.parseLocalCalendarDate(b.examDate!).getTime())
             .slice(0, 4);
         }
         checkDone();
@@ -99,10 +99,22 @@ export class DashboardComponent implements OnInit {
     });
   }
 
+  private parseLocalCalendarDate(dateStr: string): Date {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+    if (match) {
+      return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 0, 0, 0, 0);
+    }
+    const d = new Date(dateStr);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+
   getDaysUntil(dateStr?: string | null): number {
     if (!dateStr) return 0;
-    const diff = new Date(dateStr).getTime() - new Date().getTime();
-    return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const diff = this.parseLocalCalendarDate(dateStr).getTime() - todayStart.getTime();
+    return Math.max(0, Math.round(diff / (1000 * 60 * 60 * 24)));
   }
 
   formatDaysUntil(dateStr?: string | null): string {

@@ -29,7 +29,14 @@ export class PlanService {
     return this.http.get<{ success: boolean; data: StudyPlan | null }>(`${this.apiUrl}/active`);
   }
 
+  private getLocalDateParam(): string {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+
   getPlanStats(): Observable<{ success: boolean; data: PlanStats }> {
-    return this.http.get<{ success: boolean; data: PlanStats }>(`${this.apiUrl}/stats`);
+    return this.http.get<{ success: boolean; data: PlanStats }>(`${this.apiUrl}/stats`, {
+      params: { localDate: this.getLocalDateParam() },
+    });
   }
 }
