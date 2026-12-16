@@ -1,5 +1,62 @@
 const { getGeminiClient, getGeminiModelName } = require('../config/gemini');
 
+const TRANSIENT_HTTP_STATUSES = new Set([429, 500, 502, 503, 504]);
+const PERMANENT_HTTP_STATUSES = new Set([400, 401, 403, 404]);
+const DEFAULT_MAX_RETRY_ATTEMPTS = 3;
+const DEFAULT_RETRY_BASE_DELAY_MS = 2000;
+
+const sanitizeGeminiLogMessage = (msg = '') =>
+  String(msg).replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]');
+
+const extractHttpStatus = (error) => {
+  const direct = Number(error?.status ?? error?.statusCode ?? error?.response?.status);
+  if (Number.isInteger(direct) && direct >= 100 && direct <= 599) {
+    return direct;
+  }
+  const msg = String(error?.message || '');
+  const bracketMatch = /\[(\d{3})\b/.exec(msg);
+  if (bracketMatch) return Number(bracketMatch[1]);
+  const httpMatch = /\bHTTP\s+(\d{3})\b/i.exec(msg);
+  if (httpMatch) return Number(httpMatch[1]);
+  return null;
+};
+
+const isTransientGeminiError = (error) => {
+  const status = extractHttpStatus(error);
+  if (status !== null) {
+    if (PERMANENT_HTTP_STATUSES.has(status)) return false;
+    if (TRANSIENT_HTTP_STATUSES.has(status)) return true;
+  }
+
+  const msg = String(error?.message || '').toLowerCase();
+  if (
+    msg.includes('api_key_invalid') ||
+    msg.includes('api key not valid') ||
+    msg.includes('invalid api key') ||
+    msg.includes('permission denied') ||
+    msg.includes('unauthorized') ||
+    msg.includes('forbidden') ||
+    msg.includes('user location is not supported')
+  ) {
+    return false;
+  }
+
+  const code = String(error?.code || '').toUpperCase();
+  if (['ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN', 'ECONNREFUSED'].includes(code)) {
+    return true;
+  }
+
+  return (
+    msg.includes('high demand') ||
+    msg.includes('temporarily unavailable') ||
+    msg.includes('service unavailable') ||
+    msg.includes('rate limit') ||
+    msg.includes('timed out')
+  );
+};
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
  * Generates personalized strategic advice for a generated study plan.
  * Cost-effective: Uses configured Gemini Flash model (GEMINI_MODEL), strictly capped token count, and robust fallback templates.
@@ -192,9 +249,10 @@ const fallbackExtractSyllabus = (text, subjectName = 'Course') => {
  *
  * @param {string} syllabusText - Plain text extracted from syllabus PDF
  * @param {string} subjectName - Subject title for context
+ * @param {Object} [options] - Optional retry configuration
  * @returns {Promise<{ units: Array<{ unitName: string, title: string, topics: Array<{ title: string, estimatedHours: number, difficulty: number }> }>, source: string, model?: string, warning?: string }>}
  */
-const extractSyllabusTopics = async (syllabusText, subjectName = 'Course') => {
+const extractSyllabusTopics = async (syllabusText, subjectName = 'Course', options = {}) => {
   if (!syllabusText || typeof syllabusText !== 'string' || syllabusText.trim().length < 10) {
     throw new Error('The uploaded PDF appears to be empty or contains too little readable text.');
   }
@@ -212,6 +270,9 @@ const extractSyllabusTopics = async (syllabusText, subjectName = 'Course') => {
   }
 
   const modelName = getGeminiModelName();
+  const maxAttempts = Math.max(1, Number(options.maxAttempts) || DEFAULT_MAX_RETRY_ATTEMPTS);
+  const baseDelayMs = options.retryBaseDelayMs !== undefined ? Number(options.retryBaseDelayMs) : DEFAULT_RETRY_BASE_DELAY_MS;
+  const sleepFn = typeof options.sleepFn === 'function' ? options.sleepFn : sleep;
 
   try {
     const model = client.getGenerativeModel({
@@ -256,7 +317,36 @@ Rules:
 Syllabus Text:
 ${truncatedText}`;
 
-    const result = await model.generateContent(prompt);
+    let result;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        result = await model.generateContent(prompt);
+        break;
+      } catch (attemptErr) {
+        const status = extractHttpStatus(attemptErr);
+        const safeMsg = sanitizeGeminiLogMessage(attemptErr?.message || 'Unknown error');
+
+        if (!isTransientGeminiError(attemptErr)) {
+          console.warn(
+            `[Gemini Syllabus Extraction]: Attempt ${attempt}/${maxAttempts} hit non-retryable error (status=${status ?? 'N/A'}): ${safeMsg}`
+          );
+          throw attemptErr;
+        }
+
+        if (attempt >= maxAttempts) {
+          console.warn(
+            `[Gemini Syllabus Extraction]: Attempt ${attempt}/${maxAttempts} failed (status=${status ?? 'N/A'}). Exhausted all retry attempts.`
+          );
+          throw attemptErr;
+        }
+
+        const delayMs = baseDelayMs * Math.pow(2, attempt - 1);
+        console.warn(
+          `[Gemini Syllabus Extraction]: Attempt ${attempt}/${maxAttempts} failed (status=${status ?? 'N/A'}). Retrying in ${delayMs}ms...`
+        );
+        await sleepFn(delayMs);
+      }
+    }
     const response = await result.response;
     const rawText = (response.text() || '').trim();
     const cleanedJson = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
@@ -307,7 +397,10 @@ ${truncatedText}`;
       model: modelName,
     };
   } catch (error) {
-    console.warn(`[Gemini Syllabus Extraction Error]: ${error.message}. Falling back to pattern-matching parser.`);
+    const status = extractHttpStatus(error);
+    console.warn(
+      `[Gemini Syllabus Extraction Error]: ${sanitizeGeminiLogMessage(error.message)} (status=${status ?? 'N/A'}). Falling back to pattern-matching parser.`
+    );
     const fallbackUnits = fallbackExtractSyllabus(syllabusText, subjectName);
     return {
       units: fallbackUnits,
@@ -317,5 +410,12 @@ ${truncatedText}`;
   }
 };
 
-module.exports = { generatePlanAdvice, getTopicStudyTip, extractSyllabusTopics, fallbackExtractSyllabus };
+module.exports = {
+  generatePlanAdvice,
+  getTopicStudyTip,
+  extractSyllabusTopics,
+  fallbackExtractSyllabus,
+  extractHttpStatus,
+  isTransientGeminiError,
+};
 
